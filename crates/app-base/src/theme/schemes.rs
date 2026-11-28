@@ -33,11 +33,12 @@ impl Shade {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub shade: Shade,
     pub background: u32,
     pub surface: u32,
+    pub conversation_surface: Option<u32>,
     pub surface_raised: u32,
     pub row_hover: u32,
     pub popup: u32,
@@ -80,6 +81,7 @@ pub struct Palette {
     pub meeting_avatar: u32,
     pub bot_avatar: u32,
     pub avatar_palette: [u32; 6],
+    pub avatar_initials: Option<[u32; 6]>,
     pub code_surface: u32,
     pub code_header_border: u32,
     pub inline_code_fill: u32,
@@ -106,6 +108,16 @@ impl ColorScheme {
             Shade::HighContrast => &HIGH_CONTRAST,
         }
     }
+
+    pub fn resolved_palette(&self, shade: Shade) -> Palette {
+        if self.id == OMARCHY.id
+            && shade != Shade::HighContrast
+            && let Some(palette) = super::omarchy::palette()
+        {
+            return palette;
+        }
+        *self.palette(shade)
+    }
 }
 
 const AVATAR_PALETTE: [u32; 6] = [0x9a4a22, 0x44606e, 0x8a3434, 0x4f6a3c, 0x6a4f7a, 0x2f6b63];
@@ -114,6 +126,7 @@ const DARK_BASE: Palette = Palette {
     shade: Shade::Dark,
     background: 0,
     surface: 0,
+    conversation_surface: None,
     surface_raised: 0,
     row_hover: 0,
     popup: 0,
@@ -156,6 +169,7 @@ const DARK_BASE: Palette = Palette {
     meeting_avatar: 0x4f52b2,
     bot_avatar: 0x3a96dd,
     avatar_palette: AVATAR_PALETTE,
+    avatar_initials: None,
     code_surface: 0x0000003d,
     code_header_border: 0xffffff0f,
     inline_code_fill: 0xffffff14,
@@ -414,7 +428,14 @@ pub const HIGH_CONTRAST: Palette = Palette {
     ..DARK_BASE
 };
 
-pub const SCHEMES: [&ColorScheme; 2] = [&RUSTY_TEAMS, &TEAMS];
+pub const OMARCHY: ColorScheme = ColorScheme {
+    id: "omarchy",
+    name: "Follow Omarchy",
+    dark: RUSTY_TEAMS.dark,
+    light: RUSTY_TEAMS.light,
+};
+
+pub const SCHEMES: [&ColorScheme; 3] = [&RUSTY_TEAMS, &TEAMS, &OMARCHY];
 
 static ACTIVE_SCHEME: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_SHADE: AtomicU8 = AtomicU8::new(0);
@@ -452,8 +473,8 @@ pub fn active_shade() -> Shade {
         .unwrap_or_else(|| Shade::from_index(ACTIVE_SHADE.load(Ordering::Relaxed)))
 }
 
-pub fn active_palette() -> &'static Palette {
-    active_scheme().palette(active_shade())
+pub fn active_palette() -> Palette {
+    active_scheme().resolved_palette(active_shade())
 }
 
 pub fn set_active_scheme(id: &str) {
@@ -634,9 +655,9 @@ mod tests {
         set_thread_scheme(Some("teams"));
         assert_eq!(active_scheme().id, "teams");
         set_thread_shade(Some(Shade::Light));
-        assert_eq!(active_palette(), &TEAMS.light);
+        assert_eq!(active_palette(), TEAMS.light);
         set_thread_shade(Some(Shade::HighContrast));
-        assert_eq!(active_palette(), &HIGH_CONTRAST);
+        assert_eq!(active_palette(), HIGH_CONTRAST);
         set_thread_scheme(Some("unknown"));
         assert_eq!(active_scheme().id, "rusty-teams");
         set_thread_scheme(None);

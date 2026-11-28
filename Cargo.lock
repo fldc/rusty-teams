@@ -342,6 +342,7 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
  "tray-icon",
  "url",
  "wayland-client",

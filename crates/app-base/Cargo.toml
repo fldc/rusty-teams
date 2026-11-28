@@ -26,6 +26,7 @@ session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+toml = "0.8"
 url.workspace = true
 base64.workspace = true
 ring = "0.17"

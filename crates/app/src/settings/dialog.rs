@@ -66,6 +66,7 @@ pub struct SettingsDialog {
     app: Entity<AppState>,
     center: Entity<NotificationCenter>,
     section: SettingsSection,
+    omarchy_preview: Option<theme::Palette>,
     devices: Option<Entity<DevicesView>>,
     help: Option<Entity<HelpView>>,
     mcp: Option<Entity<McpView>>,
@@ -109,6 +110,7 @@ impl SettingsDialog {
             app,
             center,
             section,
+            omarchy_preview: None,
             devices: None,
             help: None,
             mcp: None,
@@ -131,6 +133,11 @@ impl SettingsDialog {
             self.body_scroll = ScrollHandle::new();
         }
         self.section = section;
+        self.omarchy_preview = if section == SettingsSection::Appearance {
+            theme::omarchy::read()
+        } else {
+            None
+        };
         if section == SettingsSection::Devices {
             if self.devices.is_none() {
                 let app = self.app.clone();
@@ -214,7 +221,7 @@ impl SettingsDialog {
         }
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&mut self, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             SettingsSection::General => {
                 general::render(&self.center, &self.app, cx).into_any_element()
@@ -222,7 +229,15 @@ impl SettingsDialog {
             SettingsSection::Notifications => {
                 notifications::render(&self.center, &self.app, cx).into_any_element()
             }
-            SettingsSection::Appearance => appearance::render(&self.app, cx).into_any_element(),
+            SettingsSection::Appearance => {
+                if crate::active_appearance::current(cx).color_scheme.id == theme::OMARCHY.id
+                    && theme::shade() != theme::Shade::HighContrast
+                    && let Some(palette) = theme::omarchy::palette()
+                {
+                    self.omarchy_preview = Some(palette);
+                }
+                appearance::render(&self.app, self.omarchy_preview, cx).into_any_element()
+            }
             SettingsSection::Chats => chats::render(&self.app, cx).into_any_element(),
             SettingsSection::Calls => calls::render(&self.center, cx).into_any_element(),
             SettingsSection::Calendar => calendar::render_view(&self.app, cx).into_any_element(),

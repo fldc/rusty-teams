@@ -4,10 +4,11 @@ use gpui_kit::component::elevation::{self, Elevation, ElevationTokens};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
+pub mod omarchy;
 mod schemes;
 
 pub use schemes::{
-    ColorScheme, HIGH_CONTRAST, Palette, SCHEMES, Shade, active_palette as palette,
+    ColorScheme, HIGH_CONTRAST, OMARCHY, Palette, SCHEMES, Shade, active_palette as palette,
     active_scheme as scheme, active_shade as shade, default_scheme, palettes, scheme_by_id,
     set_active_scheme, set_active_shade, set_thread_scheme, set_thread_shade,
 };
@@ -208,6 +209,11 @@ pub fn surface() -> Hsla {
     color(palette().surface)
 }
 
+pub fn conversation_surface() -> Hsla {
+    let palette = palette();
+    color(palette.conversation_surface.unwrap_or(palette.surface))
+}
+
 pub fn surface_raised() -> Hsla {
     color(palette().surface_raised)
 }
@@ -393,8 +399,17 @@ pub fn bot_avatar() -> Hsla {
 }
 
 pub fn avatar_color(index: usize) -> Hsla {
-    let palette = palette().avatar_palette;
-    color(palette[index % palette.len()])
+    let colors = palette().avatar_palette;
+    color(colors[index % colors.len()])
+}
+
+pub fn avatar_initial_colors(index: usize) -> (Hsla, Hsla) {
+    let palette = palette();
+    let index = index % palette.avatar_palette.len();
+    let ink = palette
+        .avatar_initials
+        .map_or(palette.foreground, |inks| inks[index]);
+    (color(palette.avatar_palette[index]), color(ink))
 }
 
 /// Colour of the calendar at `index` in the calendar list: Outlook (0) takes the

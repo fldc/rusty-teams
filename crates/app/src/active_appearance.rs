@@ -1,14 +1,17 @@
+use std::time::Duration;
+
 use gpui_kit::*;
 use store::Store;
 
 use crate::appearance::{self, AppIcon, AppearanceSettings, SystemTheme, ThemeChoice};
-use crate::theme::{self, ColorScheme};
+use crate::theme::{self, ColorScheme, Palette, Shade, omarchy};
 use crate::zoom;
 
 #[derive(Default)]
 pub struct ActiveAppearance {
     settings: AppearanceSettings,
     system: SystemTheme,
+    omarchy_watcher: Option<Task<()>>,
 }
 
 impl Global for ActiveAppearance {}
@@ -26,10 +29,68 @@ pub fn system_theme(appearance: WindowAppearance) -> SystemTheme {
 pub fn install(store: &Store, cx: &mut App) {
     let settings = appearance::load(store);
     let system = system_theme(cx.window_appearance());
+    cx.set_global(ActiveAppearance {
+        settings,
+        system,
+        omarchy_watcher: None,
+    });
+    sync_omarchy_watcher(cx);
     theme::set_active_scheme(settings.color_scheme.id);
-    theme::set_active_shade(settings.theme.shade(system));
+    theme::set_active_shade(effective_shade(settings, system));
     zoom::set_factor(settings.zoom);
-    cx.set_global(ActiveAppearance { settings, system });
+}
+
+fn follows_omarchy(settings: AppearanceSettings) -> bool {
+    settings.color_scheme.id == theme::OMARCHY.id && settings.theme != ThemeChoice::HighContrast
+}
+
+fn effective_shade(settings: AppearanceSettings, system: SystemTheme) -> Shade {
+    if follows_omarchy(settings)
+        && let Some(shade) = omarchy::shade()
+    {
+        return shade;
+    }
+    settings.theme.shade(system)
+}
+
+fn sync_omarchy_watcher(cx: &mut App) -> bool {
+    if !follows_omarchy(current(cx)) {
+        // Dropping the task cancels it, including a poll that has not reached the UI yet.
+        cx.global_mut::<ActiveAppearance>().omarchy_watcher = None;
+        return false;
+    }
+    if cx.global::<ActiveAppearance>().omarchy_watcher.is_some() {
+        return false;
+    }
+    let Some(mut reader) = omarchy::PaletteReader::new() else {
+        return false;
+    };
+    let changed = reader.poll().is_some_and(omarchy::update);
+    let watcher = cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let (next_reader, palette) = cx
+                .background_executor()
+                .spawn(async move {
+                    let palette = reader.poll();
+                    (reader, palette)
+                })
+                .await;
+            reader = next_reader;
+            if let Some(palette) = palette {
+                cx.update(|cx| refresh_omarchy(palette, cx));
+            }
+        }
+    });
+    cx.global_mut::<ActiveAppearance>().omarchy_watcher = Some(watcher);
+    changed
+}
+
+fn refresh_omarchy(palette: Palette, cx: &mut App) {
+    if follows_omarchy(current(cx)) && omarchy::update(palette) {
+        // A dark-to-dark (or light-to-light) switch still changes the GPUI colors.
+        restyle(cx, true);
+    }
 }
 
 pub fn current(cx: &App) -> AppearanceSettings {
@@ -46,15 +107,17 @@ fn system(cx: &App) -> SystemTheme {
 
 fn store_settings(settings: AppearanceSettings, store: &Store, cx: &mut App) {
     appearance::save(store, &settings);
-    let system = system(cx);
-    cx.set_global(ActiveAppearance { settings, system });
+    if !cx.has_global::<ActiveAppearance>() {
+        cx.set_global(ActiveAppearance::default());
+    }
+    cx.global_mut::<ActiveAppearance>().settings = settings;
 }
 
-fn restyle(cx: &mut App) {
+fn restyle(cx: &mut App, force: bool) {
     let active = cx.global::<ActiveAppearance>();
-    let shade = active.settings.theme.shade(active.system);
+    let shade = effective_shade(active.settings, active.system);
     let scheme = active.settings.color_scheme.id;
-    if theme::scheme().id != scheme || theme::shade() != shade {
+    if force || theme::scheme().id != scheme || theme::shade() != shade {
         theme::set_active_scheme(scheme);
         theme::set_active_shade(shade);
         theme::apply(cx);
@@ -68,7 +131,8 @@ pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut Ap
         ..current(cx)
     };
     store_settings(settings, store, cx);
-    restyle(cx);
+    let updated = sync_omarchy_watcher(cx);
+    restyle(cx, updated);
 }
 
 pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {
@@ -77,7 +141,8 @@ pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {
         ..current(cx)
     };
     store_settings(settings, store, cx);
-    restyle(cx);
+    let updated = sync_omarchy_watcher(cx);
+    restyle(cx, updated);
 }
 
 pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
@@ -85,9 +150,8 @@ pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
     if cx.try_global::<ActiveAppearance>().is_none() || self::system(cx) == system {
         return;
     }
-    let settings = current(cx);
-    cx.set_global(ActiveAppearance { settings, system });
-    restyle(cx);
+    cx.global_mut::<ActiveAppearance>().system = system;
+    restyle(cx, false);
 }
 
 pub fn set_app_icon(icon: AppIcon, store: &Store, cx: &mut App) {
@@ -119,8 +183,8 @@ mod tests {
     use store::Store;
 
     use super::{
-        current, install, set_app_icon, set_color_scheme, set_theme, set_zoom,
-        system_appearance_changed,
+        ActiveAppearance, current, install, refresh_omarchy, set_app_icon, set_color_scheme,
+        set_theme, set_zoom, system_appearance_changed,
     };
     use crate::appearance::{self, AppIcon, AppearanceSettings, ThemeChoice};
     use crate::theme::{self, Shade};
@@ -180,6 +244,56 @@ mod tests {
             set_theme(ThemeChoice::Dark, &store, cx);
             system_appearance_changed(WindowAppearance::Light, cx);
             assert_eq!(theme::shade(), Shade::Dark);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn omarchy_restyles_same_shade_switches_and_preserves_high_contrast(cx: &mut TestAppContext) {
+        use gpui_kit::component::ActiveTheme as _;
+
+        let _theme_state = theme_state();
+        let store = Store::open_in_memory().expect("in-memory store");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(&store, cx);
+            set_color_scheme(theme::scheme_by_id("omarchy").unwrap(), &store, cx);
+            let mut palette = theme::OMARCHY.dark;
+            for background in [0x282828, 0x1a1b26] {
+                palette.background = background;
+                refresh_omarchy(palette, cx);
+                assert_eq!(cx.theme().background, theme::color(background));
+                assert_eq!(theme::shade(), Shade::Dark);
+            }
+            refresh_omarchy(theme::OMARCHY.light, cx);
+            assert_eq!(theme::shade(), Shade::Light);
+            set_theme(ThemeChoice::HighContrast, &store, cx);
+            refresh_omarchy(palette, cx);
+            assert_eq!(theme::shade(), Shade::HighContrast);
+            assert_eq!(theme::background_hex(), theme::HIGH_CONTRAST.background);
+            assert_eq!(appearance::load(&store).color_scheme.id, "omarchy");
+            set_color_scheme(theme::default_scheme(), &store, cx);
+            set_theme(ThemeChoice::Dark, &store, cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn omarchy_watcher_only_runs_while_following(cx: &mut TestAppContext) {
+        let _theme_state = theme_state();
+        let store = Store::open_in_memory().unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(&store, cx);
+            let watching =
+                |cx: &gpui_kit::App| cx.global::<ActiveAppearance>().omarchy_watcher.is_some();
+            assert!(!watching(cx));
+            set_color_scheme(&theme::OMARCHY, &store, cx);
+            assert_eq!(watching(cx), theme::omarchy::PaletteReader::new().is_some());
+            set_theme(ThemeChoice::HighContrast, &store, cx);
+            assert!(!watching(cx));
+            set_theme(ThemeChoice::Dark, &store, cx);
+            assert_eq!(watching(cx), theme::omarchy::PaletteReader::new().is_some());
+            set_color_scheme(theme::default_scheme(), &store, cx);
+            assert!(!watching(cx));
         });
     }
 

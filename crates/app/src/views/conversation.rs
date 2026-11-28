@@ -1589,7 +1589,7 @@ const HEADER_DIVIDER_HEIGHT: f32 = 20.;
 
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = theme::surface();
+        let background = theme::conversation_surface();
         let mut root = v_flex()
             .when(!self.pinned, |root| {
                 root.debug_selector(|| "shell/islands/main".into())
