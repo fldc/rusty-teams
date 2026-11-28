@@ -26,7 +26,7 @@ fn language_label(pref: LocalePreference) -> String {
     }
 }
 
-pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
+pub fn render(app: &Entity<AppState>, omarchy_preview: Option<Palette>, cx: &App) -> Div {
     let current = active_appearance::current(cx);
     let locale_pref = active_locale::current_preference(cx);
     let mut preferences = vec![LocalePreference::Auto];
@@ -48,11 +48,18 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .collect();
     let scheme_tiles = theme::SCHEMES.into_iter().map(|scheme| {
         let app = app.clone();
+        let selected = scheme.id == current.color_scheme.id;
+        let shade = theme::shade();
+        let palette = if scheme.id == theme::OMARCHY.id && shade != theme::Shade::HighContrast {
+            omarchy_preview.unwrap_or(*scheme.palette(shade))
+        } else {
+            *scheme.palette(shade)
+        };
         tile(
             SharedString::from(format!("settings-color-scheme-{}", scheme.id)),
             scheme.name,
-            scheme.id == current.color_scheme.id,
-            scheme_preview(scheme.palette(theme::shade())),
+            selected,
+            scheme_preview(&palette),
         )
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
